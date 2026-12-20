@@ -2,7 +2,7 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-20
 
 - **Shared scripts in `bin/`,** which a plugin copies into its own `bin/` with the new `bin/sync-shelterkit-dev.sh`, from the release its workflows pin. `bin/sync-shelterkit-dev.sh --check` in CI keeps the copies exact.
 
