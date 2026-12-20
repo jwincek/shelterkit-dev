@@ -2,7 +2,7 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-20
 
 - **`release-plugin.yml`, a reusable release workflow** for the ShelterKit plugins. From a version tag it:
   - refuses a tag that isn't on `main`, or that disagrees with the plugin header or `readme.txt`'s `Stable tag`;

@@ -102,6 +102,7 @@ With `dry-run: true`, it skips 6 and 7, and a pull request without a tag checks 
    - each plugin's screenshot capture and test suites.
 4. **No secrets are stored here.** The WordPress.org credentials stay in each plugin's repository and are passed in by name, not with `secrets: inherit`.
 5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
+6. **Releasing a version here:** a pull request dates its [CHANGELOG.md](CHANGELOG.md) entry. Once it's merged, tag the merge commit (`vX.Y.Z`) and publish a GitHub release whose notes are that entry, so Dependabot's pull requests in the plugins show what changed.
 
 ## Not here
 
