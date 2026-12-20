@@ -25,3 +25,21 @@ jobs:
           set -euo pipefail
           bash <(curl -fsSL "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash") "$ACTIONLINT_VERSION"
           ./actionlint -color
+
+  scripts:
+    name: Test the shared scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck is installed on GitHub's Ubuntu runners.
+      - name: shellcheck
+        run: |
+          shellcheck --version | sed -n 2p
+          shellcheck bin/*.sh tests/*.sh
+
+      - name: Test bin/sync-shelterkit-dev.sh
+        run: tests/test-sync.sh
+
+      - name: Test bin/check-screenshots.sh
+        run: tests/test-check-screenshots.sh
