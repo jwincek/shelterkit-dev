@@ -1,0 +1,343 @@
+name: Release a plugin
+
+# Builds a ShelterKit plugin from a version tag, attaches the installable zip
+# to the GitHub release, then deploys the same files to WordPress.org.
+#
+# Called from each plugin's own release.yml, which keeps whatever is specific
+# to it (its test suites, its own checks) in a job that runs first:
+#
+#   publish:
+#     needs: validate
+#     permissions:
+#       contents: write
+#     uses: jwincek/shelterkit-dev/.github/workflows/release-plugin.yml@v1.0.0
+#     with:
+#       slug: shelterkit-example
+#       tag: ${{ inputs.tag }}
+#     secrets:
+#       SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+#       SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+#
+# With dry-run: true it checks out the commit under test, builds and checks the
+# package and uploads the zip as a workflow artifact, but publishes nothing.
+# The plugins run it that way on pull requests that change how they release.
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: The plugin's slug. It is also the main file's name (<slug>.php), the build folder (build/<slug>/) and the WordPress.org slug.
+        required: true
+        type: string
+      tag:
+        description: The tag to release, such as v1.2.0. Empty means the tag that triggered the caller, which a manual re-run cannot supply.
+        required: false
+        type: string
+        default: ''
+      dry-run:
+        description: Build and check, but create no release and deploy nothing.
+        required: false
+        type: boolean
+        default: false
+      php-version:
+        description: PHP for the build. The plugins' Requires PHP floor, so the build's php -l catches what only the floor rejects.
+        required: false
+        type: string
+        default: '8.1'
+      pre-build-command:
+        description: A plugin's own checks, run before the build, for example php bin/validate-config.php. TAG and VERSION are set.
+        required: false
+        type: string
+        default: ''
+      build-command:
+        description: Builds the runtime files into build/<slug>/. This workflow makes the zip itself.
+        required: false
+        type: string
+        default: bin/build-dist.sh
+      notes-command:
+        description: Prints the GitHub release notes as Markdown. TAG and VERSION are set. Empty means "See CHANGELOG.md for details."
+        required: false
+        type: string
+        default: ''
+      assets-dir:
+        description: The folder synced to WordPress.org's assets/ (banners, icons, screenshots).
+        required: false
+        type: string
+        default: .wordpress-org
+      default-branch:
+        description: The branch every release tag must be on.
+        required: false
+        type: string
+        default: main
+    secrets:
+      SVN_USERNAME:
+        description: WordPress.org username. Without it and SVN_PASSWORD the deploy is skipped and everything else still runs.
+        required: false
+      SVN_PASSWORD:
+        description: WordPress.org password for SVN_USERNAME.
+        required: false
+    outputs:
+      version:
+        description: The version released, without the v.
+        value: ${{ jobs.publish.outputs.version }}
+
+# No permissions here: the caller grants them. Publishing needs contents: write
+# for the GitHub release; a dry run needs only contents: read.
+
+jobs:
+  publish:
+    name: ${{ inputs.dry-run && 'Build and check (dry run)' || 'Build, attach the zip, deploy to WordPress.org' }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+    env:
+      SLUG: ${{ inputs.slug }}
+      DRY_RUN: ${{ inputs.dry-run }}
+      # Evaluated at job level so a step's `if` can read it: secrets can't be
+      # used in `if` directly.
+      HAS_SVN_CREDENTIALS: ${{ secrets.SVN_USERNAME != '' && secrets.SVN_PASSWORD != '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The tag when one is given; otherwise what triggered the caller: the
+          # pushed tag, or the pull request under test.
+          ref: ${{ inputs.tag }}
+          # The ancestry check below needs the default branch's history.
+          fetch-depth: 0
+
+      # Git tags are v-prefixed; WordPress.org versions are not. The deploy
+      # action defaults VERSION to the raw tag, which would create SVN
+      # tags/v1.2.0 while `Stable tag: 1.2.0` points at tags/1.2.0, a mismatch
+      # that serves nothing. The prefix is stripped once, here.
+      - name: Resolve tag and version
+        id: ver
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+
+          TAG="$INPUT_TAG"
+          if [[ -z "$TAG" && "$REF_TYPE" == tag ]]; then
+            TAG="$REF_NAME"
+          fi
+
+          if [[ ! -f "$SLUG.php" ]]; then
+            echo "::error::$SLUG.php is not at the top of the repository. Is slug right?" >&2
+            exit 1
+          fi
+          HEADER_VERSION="$(grep -m1 -E '^[[:space:]/*#@]*Version:' "$SLUG.php" | sed -E 's/^[[:space:]/*#@]*Version:[[:space:]]*//' | tr -d '[:space:]' || true)"
+          if [[ -z "$HEADER_VERSION" ]]; then
+            echo "::error::$SLUG.php has no Version: header." >&2
+            exit 1
+          fi
+
+          if [[ -n "$TAG" ]]; then
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::'$TAG' isn't a version tag such as v1.2.0." >&2
+              exit 1
+            fi
+            VERSION="${TAG#v}"
+          elif [[ "$DRY_RUN" == true ]]; then
+            # A dry run on a pull request has no tag: check the version the
+            # code says it is.
+            VERSION="$HEADER_VERSION"
+            echo "::notice::Dry run without a tag: checking version $VERSION from the plugin header."
+          else
+            echo "::error::No tag to release. Push a v* tag, or pass tag: when re-running." >&2
+            exit 1
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "header-version=$HEADER_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      # A tag cut from a release branch points at a commit main never takes
+      # when the branch is squash-merged: the release page then reads "1 commit
+      # to main since this release" forever. ShelterKit Pets v1.2.0 and v1.3.0
+      # were tagged that way.
+      - name: Tag must be on ${{ inputs.default-branch }}
+        if: steps.ver.outputs.tag != ''
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          BRANCH: ${{ inputs.default-branch }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "$BRANCH"
+
+          if git merge-base --is-ancestor HEAD "origin/$BRANCH"; then
+            echo "$TAG is on $BRANCH."
+            exit 0
+          fi
+
+          echo "::error::$TAG points at a commit that is not on $BRANCH." >&2
+          echo "Tag from $BRANCH after the release pull request is merged:" >&2
+          echo "  git checkout $BRANCH && git pull && git tag $TAG && git push origin $TAG" >&2
+          echo "To recover: git push --delete origin $TAG, then tag again from $BRANCH." >&2
+          exit 1
+
+      # WordPress.org serves whatever `Stable tag` names, so a tag, header or
+      # readme that disagrees ships the wrong version, or nothing, with no error
+      # anywhere. A plugin's own checker may compare more places; this is the
+      # floor every plugin gets.
+      - name: Tag, header and readme must agree
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          HEADER_VERSION: ${{ steps.ver.outputs.header-version }}
+        run: |
+          set -euo pipefail
+          STABLE_TAG="$(grep -m1 -E '^Stable tag:' readme.txt | sed -E 's/^Stable tag:[[:space:]]*//' | tr -d '[:space:]' || true)"
+          status=0
+
+          if [[ "$HEADER_VERSION" != "$VERSION" ]]; then
+            echo "::error::Releasing $VERSION, but $SLUG.php says Version: ${HEADER_VERSION:-(none)}." >&2
+            status=1
+          fi
+          if [[ "$STABLE_TAG" != "$VERSION" ]]; then
+            echo "::error::Releasing $VERSION, but readme.txt says Stable tag: ${STABLE_TAG:-(none)}." >&2
+            status=1
+          fi
+          if [[ "$status" -eq 0 ]]; then
+            echo "Version $VERSION: tag, plugin header and readme.txt agree."
+          fi
+          exit "$status"
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          coverage: none
+
+      - name: Plugin's own checks
+        if: inputs.pre-build-command != ''
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          COMMAND: ${{ inputs.pre-build-command }}
+        run: bash -euo pipefail -c "$COMMAND"
+
+      # The plugins' build scripts read .distignore and fail on a leaked dev
+      # file or a missing runtime file, so this is a packaging gate as well as
+      # a build. The zip is made here, the same way for every plugin, from
+      # exactly the folder the deploy below publishes.
+      - name: Build the package
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          COMMAND: ${{ inputs.build-command }}
+        run: |
+          set -euo pipefail
+          rm -rf "build/$SLUG" "build/$SLUG-$VERSION.zip"
+          bash -euo pipefail -c "$COMMAND"
+
+          if [[ ! -f "build/$SLUG/$SLUG.php" ]]; then
+            echo "::error::The build left no build/$SLUG/$SLUG.php." >&2
+            exit 1
+          fi
+
+          BUILT_VERSION="$(grep -m1 -E '^[[:space:]/*#@]*Version:' "build/$SLUG/$SLUG.php" | sed -E 's/^[[:space:]/*#@]*Version:[[:space:]]*//' | tr -d '[:space:]' || true)"
+          if [[ "$BUILT_VERSION" != "$VERSION" ]]; then
+            echo "::error::The built plugin says Version: $BUILT_VERSION, not $VERSION." >&2
+            exit 1
+          fi
+
+          ( cd build && zip -rq "$SLUG-$VERSION.zip" "$SLUG" -x '*.DS_Store' )
+          ls -l "build/$SLUG-$VERSION.zip"
+
+      - name: Keep the zip with the run
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.slug }}-${{ steps.ver.outputs.version }}
+          path: build/${{ inputs.slug }}-${{ steps.ver.outputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      # Run in a dry run too, so missing notes (Events' script fails without a
+      # CHANGELOG.md section) stop a pull request, not a release.
+      - name: Release notes
+        env:
+          TAG: ${{ steps.ver.outputs.tag || format('v{0}', steps.ver.outputs.version) }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          COMMAND: ${{ inputs.notes-command }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if [[ -n "$COMMAND" ]]; then
+            bash -euo pipefail -c "$COMMAND" > "$NOTES"
+          else
+            echo "See CHANGELOG.md for details." > "$NOTES"
+          fi
+          if [[ ! -s "$NOTES" ]]; then
+            echo "::error::The release notes are empty." >&2
+            exit 1
+          fi
+
+      # Before the deploy, deliberately. The GitHub release is the fallback way
+      # to install a plugin and must not depend on WordPress.org accepting
+      # anything: before approval the SVN repository doesn't exist, and a
+      # deploy that ran first and failed once left a tag with no release.
+      # A re-run refreshes the zip and the notes instead of failing.
+      - name: Publish the GitHub release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          ZIP="build/$SLUG-$VERSION.zip"
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" --verify-tag --title "$VERSION" --notes-file "$NOTES" "$ZIP"
+          fi
+
+      # LAST. Deploys build/<slug>/ to trunk/ and tags/<version>/, and syncs
+      # the assets folder to assets/, which is a sibling of trunk/ in SVN, not
+      # inside it. BUILD_DIR makes WordPress.org serve exactly the files in the
+      # zip attached above, rather than a second export the action would make.
+      #
+      # The slug must be the one WordPress.org assigned at approval. Confirm it
+      # before adding the secrets.
+      - name: Deploy to WordPress.org
+        if: ${{ !inputs.dry-run && env.HAS_SVN_CREDENTIALS == 'true' }}
+        uses: 10up/action-wordpress-plugin-deploy@stable
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SLUG: ${{ inputs.slug }}
+          ASSETS_DIR: ${{ inputs.assets-dir }}
+          BUILD_DIR: build/${{ inputs.slug }}
+          VERSION: ${{ steps.ver.outputs.version }}
+
+      - name: Note when the deploy was skipped
+        if: ${{ !inputs.dry-run && env.HAS_SVN_CREDENTIALS != 'true' }}
+        run: |
+          echo "::notice::WordPress.org deploy skipped: SVN_USERNAME and SVN_PASSWORD are not set."
+          echo "::notice::The zip is still attached to the GitHub release."
+
+      - name: Summary
+        if: always()
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          {
+            if [[ "$DRY_RUN" == true ]]; then
+              echo "### Dry run: $SLUG $VERSION"
+              echo
+              echo "Built and checked. Nothing was published. The zip is attached to this run."
+            else
+              echo "### $SLUG $VERSION ($TAG)"
+              echo
+              echo "WordPress.org deploy: $([[ "$HAS_SVN_CREDENTIALS" == true ]] && echo attempted || echo 'skipped, no credentials')."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
