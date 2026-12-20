@@ -335,8 +335,6 @@ jobs:
               echo "### Dry run: $SLUG $VERSION"
               echo
               echo "Built and checked. Nothing was published. The zip is attached to this run."
-              echo
-              echo "A release would also deploy to WordPress.org: $([[ "$HAS_SVN_CREDENTIALS" == true ]] && echo yes || echo 'no, the credentials are not set')."
             else
               echo "### $SLUG $VERSION ($TAG)"
               echo
