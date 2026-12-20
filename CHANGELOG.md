@@ -2,6 +2,20 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
+## [Unreleased]
+
+- **Shared scripts in `bin/`,** which a plugin copies into its own `bin/` with the new `bin/sync-shelterkit-dev.sh`, from the release its workflows pin. `bin/sync-shelterkit-dev.sh --check` in CI keeps the copies exact.
+
+  Moving a pin to this version changes nothing by itself: `release-plugin.yml` is unchanged. A plugin takes up the scripts by running the sync and adding the `--check` job (see the README).
+
+  The scripts:
+  - `install-wp-tests.sh`: the plugins' script, unchanged apart from the shared notice. With no version given, it installs WordPress 7.2; Pets' copy said 7.1.
+  - `check-screenshots.sh`: Donations' and Events' script, improved:
+    - `.jpg`, `.jpeg` and `.gif` screenshots now count;
+    - translated screenshots (`screenshot-1-de.png`) are left alone;
+    - two files for one number, or an upper-case name, now fail.
+- CI runs shellcheck and tests on the shared scripts.
+
 ## [1.0.0] - 2026-12-20
 
 - **`release-plugin.yml`, a reusable release workflow** for the ShelterKit plugins. From a version tag it:

@@ -9,11 +9,11 @@ Nothing here ships to a site.
 | File | What it is |
 |---|---|
 | [`.github/workflows/release-plugin.yml`](.github/workflows/release-plugin.yml) | The release steps every plugin shares: tag checks, build, zip, GitHub release, WordPress.org deploy. |
+| [`bin/sync-shelterkit-dev.sh`](bin/sync-shelterkit-dev.sh) | Copies the shared scripts into a plugin, and checks the copies. See [Shared scripts](#shared-scripts). |
+| [`bin/install-wp-tests.sh`](bin/install-wp-tests.sh) | Installs WordPress, its PHPUnit test library and a test database. |
+| [`bin/check-screenshots.sh`](bin/check-screenshots.sh) | Checks that the WordPress.org screenshots and the readme's captions line up. |
 
-More is planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16): shared CI jobs, and scripts such as `install-wp-tests.sh`. Three questions there are still open:
-- **Scripts:** as a Composer development package, or as synced copies?
-- **Test matrix:** one set of PHP and WordPress versions for every plugin?
-- **Version numbers:** Pets' bumper, the Donations and Events checker, or both?
+Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): one version script, one `build-dist.sh`, and a shared CI workflow.
 
 ## Releasing a plugin
 
@@ -91,6 +91,34 @@ With `dry-run: true`, it skips 6 and 7, and a pull request without a tag checks 
 | `assets-dir` | `.wordpress-org` | Synced to WordPress.org's `assets/` |
 | `default-branch` | `main` | The branch every tag must be on |
 
+## Shared scripts
+
+Everything in [`bin/`](bin/) is shared, and only what is shared goes there. A plugin carries a copy of each script in its own `bin/`, byte for byte, so the scripts run on a laptop and in any CI job with nothing to install. The plugin's own scripts sit beside them and are never touched.
+
+The copies come from the release the plugin's workflows already pin, so a plugin's workflows and scripts always come from the same release:
+
+```sh
+bin/sync-shelterkit-dev.sh v1.1.0   # copy release v1.1.0 and move every pin to it
+bin/sync-shelterkit-dev.sh          # copy the release the pins name
+bin/sync-shelterkit-dev.sh --check  # in CI: fail unless the copies are exactly that release's
+```
+
+- **When Dependabot moves the pins,** `--check` fails on its pull request until someone runs `bin/sync-shelterkit-dev.sh` on that branch and pushes the result.
+- **Each shared script starts with a notice** saying it is shared from here. The notice marks a file as a copy. A sync deletes a copy the release no longer shares, and `--check` reports one. To keep such a script as the plugin's own, take the notice out.
+- **A full commit SHA works in place of a release,** to try a pull request here from a plugin's pull request before tagging.
+- **`SHELTERKIT_DEV_SOURCE=/path/to/shelterkit-dev`** uses a local checkout as it stands, and neither reads nor moves the pins.
+
+A plugin's first copy:
+
+```sh
+curl -fsSL -o bin/sync-shelterkit-dev.sh \
+  https://raw.githubusercontent.com/jwincek/shelterkit-dev/v1.1.0/bin/sync-shelterkit-dev.sh
+chmod +x bin/sync-shelterkit-dev.sh
+bin/sync-shelterkit-dev.sh v1.1.0
+```
+
+Then add a CI job that runs `bin/sync-shelterkit-dev.sh --check`.
+
 ## Rules
 
 1. **Callers pin an exact tag** (`@v1.0.0`), never `@main` or a moving tag. A change here reaches a plugin only when the plugin moves its pin. Each plugin's Dependabot already watches its GitHub Actions and proposes the new tag.
@@ -101,7 +129,7 @@ With `dry-run: true`, it skips 6 and 7, and a pull request without a tag checks 
    - Events' download of The Events Calendar;
    - each plugin's screenshot capture and test suites.
 4. **No secrets are stored here.** The WordPress.org credentials stay in each plugin's repository and are passed in by name, not with `secrets: inherit`.
-5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
+5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow, and shellcheck and the tests in [`tests/`](tests/) on the shared scripts. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
 6. **Releasing a version here:** a pull request dates its [CHANGELOG.md](CHANGELOG.md) entry. Once it's merged, tag the merge commit (`vX.Y.Z`) and publish a GitHub release whose notes are that entry, so Dependabot's pull requests in the plugins show what changed.
 
 ## Not here
