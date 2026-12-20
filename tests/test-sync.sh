@@ -77,7 +77,7 @@ echo 'echo old' >> "${remote}/bin/old-tool.sh"
 chmod 755 "${remote}/bin/old-tool.sh"
 release v0.9.0
 
-rm -rf "${remote}/bin"
+rm -rf "${remote:?}/bin"
 cp -Rp "${HERE}/bin" "${remote}/bin"
 release v0.10.0
 sha="$(git -C "$remote" rev-parse HEAD)"
