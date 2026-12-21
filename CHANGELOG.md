@@ -2,7 +2,7 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-20
 
 - **`bin/build-dist.sh`, one build script** in place of each plugin's own (jwincek/shelterkit-profile#16). It builds `build/<slug>/`, or with `--zip` the zip too, from `.distignore`, and prints the version last. The build must then pass every check any plugin's script had:
   - every file is tracked by git;
