@@ -2,6 +2,25 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
+## [Unreleased]
+
+- **`bin/build-dist.sh`, one build script** in place of each plugin's own (jwincek/shelterkit-profile#16). It builds `build/<slug>/`, or with `--zip` the zip too, from `.distignore`, and prints the version last. The build must then pass every check any plugin's script had:
+  - every file is tracked by git;
+  - every top-level entry is on the plugin's `build-allow` list;
+  - every PHP file refuses direct requests;
+  - every path on `build-require`, the main file and `readme.txt` are there;
+  - every `block.json` is there.
+
+  It reports every problem in one run. `.DS_Store` files are always left out.
+- **Settings:** `build-allow` (required) and `build-require` (optional) go in `composer.json` under `extra.shelterkit-dev`, beside the version script's, and `bin/versions.php` now accepts them. Each script rejects a setting neither knows.
+
+  Moving a pin to this version changes nothing by itself. A plugin takes up the script by syncing, which replaces its own `bin/build-dist.sh`, and adding `build-allow`. Two checks some plugins had are gone:
+  - the list of known development files, which the allowlist covers;
+  - Donations' check of the shared profile's text domain, which `bin/sync-shelter-profile.sh --check` already fails on.
+
+  Donations' optional output-folder argument is gone too: the build is always `build/<slug>/`.
+- CI runs the build script's tests on PHP 8.1 and the latest PHP.
+
 ## [1.2.0] - 2026-12-20
 
 - **`bin/versions.php`, one version script** in place of Donations' and Events' `check-versions.sh` and Pets' `bump-version.php` (jwincek/shelterkit-profile#16):

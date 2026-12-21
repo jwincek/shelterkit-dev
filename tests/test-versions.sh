@@ -406,6 +406,10 @@ echo "define( 'SAMPLE_API_VERSION', '2' );" >> "${P}/sample.php"
 run check
 expect "version-constant picks one" 0 "SAMPLE_VERSION says 1.1.0"
 
+plugin '{ "block-versions": "plugin", "build-allow": [ "includes" ], "build-require": [ "includes" ] }'
+run check
+expect "bin/build-dist.sh's settings are accepted" 0 "All version metadata is consistent."
+
 plugin '{ "block-versions": "plugin", "version-constant": "SAMPLE_PLUGIN_VERSION" }'
 run check
 expect "a version-constant the file doesn't define" 2 "defines no string constant SAMPLE_PLUGIN_VERSION"
