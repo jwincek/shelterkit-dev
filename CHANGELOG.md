@@ -2,6 +2,16 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
+## [Unreleased]
+
+- **`bin/versions.php`, one version script** in place of Donations' and Events' `check-versions.sh` and Pets' `bump-version.php` (jwincek/shelterkit-profile#16):
+  - `check [vX.Y.Z]` checks every place a plugin records its version against the plugin header, and that its stated requirements agree with each other, with `composer.json` and with the WordPress versions CI tests. Given a tag, it checks the tag too.
+  - `set X.Y.Z` writes the version everywhere it can, dates `CHANGELOG.md`'s `## [Unreleased]` heading and its link references, lists what's left by hand, then checks.
+  - Settings go in `composer.json` under `extra.shelterkit-dev`: `block-versions` (`plugin` or `own`; required if the plugin has a `block.json`) and `version-constant` (optional).
+
+  Moving a pin to this version changes nothing by itself. A plugin takes up the script by syncing, adding the settings, and calling `bin/versions.php check` where it called its own script. It doesn't repeat Donations' check that the shared profile registers its own version: `bin/sync-shelter-profile.sh --check` already fails on that.
+- CI tests the version script on PHP 8.1 and on the latest PHP.
+
 ## [1.1.0] - 2026-12-20
 
 - **Shared scripts in `bin/`,** which a plugin copies into its own `bin/` with the new `bin/sync-shelterkit-dev.sh`, from the release its workflows pin. `bin/sync-shelterkit-dev.sh --check` in CI keeps the copies exact.

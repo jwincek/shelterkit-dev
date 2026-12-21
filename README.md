@@ -12,8 +12,9 @@ Nothing here ships to a site.
 | [`bin/sync-shelterkit-dev.sh`](bin/sync-shelterkit-dev.sh) | Copies the shared scripts into a plugin, and checks the copies. See [Shared scripts](#shared-scripts). |
 | [`bin/install-wp-tests.sh`](bin/install-wp-tests.sh) | Installs WordPress, its PHPUnit test library and a test database. |
 | [`bin/check-screenshots.sh`](bin/check-screenshots.sh) | Checks that the WordPress.org screenshots and the readme's captions line up. |
+| [`bin/versions.php`](bin/versions.php) | Checks, or sets, every place a plugin records its version, and checks that its stated requirements agree with each other and with CI. See [Version numbers](#version-numbers). |
 
-Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): one version script, one `build-dist.sh`, and a shared CI workflow.
+Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): one `build-dist.sh`, and a shared CI workflow.
 
 ## Releasing a plugin
 
@@ -119,6 +120,45 @@ bin/sync-shelterkit-dev.sh v1.1.0
 
 Then add a CI job that runs `bin/sync-shelterkit-dev.sh --check`.
 
+### Version numbers
+
+`bin/versions.php` takes the plugin header's `Version:` as the truth and checks every other place that records it:
+
+- the version constant (the main file's one string constant ending in `_VERSION`);
+- `readme.txt`'s `Stable tag`, and a `= X.Y.Z =` section in its changelog;
+- `package.json`, and `package-lock.json` in both places it repeats it;
+- every `block.json`, if the plugin keeps its blocks' versions in step;
+- the release tag of each `git:directory` resource in `.wordpress-org/blueprints/`;
+- the `.pot` file's `Project-Id-Version`;
+- `CHANGELOG.md`'s newest heading, and its link reference if the file keeps them;
+- no `*.asset.php` hard-codes a version, which would never change on release.
+
+It also checks that `Requires at least` and `Requires PHP` agree between the plugin header and `readme.txt`, that `composer.json`'s PHP constraint and platform match `Requires PHP`, and that the WordPress versions the workflows test run from `Requires at least` to `Tested up to`, with Plugin Check on `Tested up to`.
+
+```sh
+bin/versions.php check                 # in CI, on every pull request
+bin/versions.php check "$TAG"          # in release.yml's pre-build-command: the tag matches too
+bin/versions.php set 1.2.0 --dry-run   # what set would change
+bin/versions.php set 1.2.0             # write it everywhere, date the changelog, then check
+```
+
+`set` also turns `CHANGELOG.md`'s `## [Unreleased]` into `## [1.2.0] - <today>` and updates its link references. It leaves two steps to a person, and lists them: the `readme.txt` changelog section, and regenerating the `.pot` if strings changed. It refuses a version lower than the current one.
+
+Settings go in the plugin's `composer.json`:
+
+```json
+"extra": {
+  "shelterkit-dev": {
+    "block-versions": "plugin"
+  }
+}
+```
+
+- **`block-versions`:** `"plugin"` if every `block.json` carries the plugin's version, so each release refreshes the blocks' cached scripts; `"own"` if each block keeps its own. Required when the plugin has a `block.json`.
+- **`version-constant`:** the constant's name, needed only if the main file defines more than one string constant ending in `_VERSION`.
+
+It exits 0 when everything agrees, 1 when something doesn't, and 2 when the arguments or settings are wrong. It needs PHP 8.1 or later and nothing else.
+
 ## Rules
 
 1. **Callers pin an exact tag** (`@v1.0.0`), never `@main` or a moving tag. A change here reaches a plugin only when the plugin moves its pin. Each plugin's Dependabot already watches its GitHub Actions and proposes the new tag.
@@ -129,7 +169,7 @@ Then add a CI job that runs `bin/sync-shelterkit-dev.sh --check`.
    - Events' download of The Events Calendar;
    - each plugin's screenshot capture and test suites.
 4. **No secrets are stored here.** The WordPress.org credentials stay in each plugin's repository and are passed in by name, not with `secrets: inherit`.
-5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow, and shellcheck and the tests in [`tests/`](tests/) on the shared scripts. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
+5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow, and shellcheck, PHP's syntax check and the tests in [`tests/`](tests/) on the shared scripts. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
 6. **Releasing a version here:** a pull request dates its [CHANGELOG.md](CHANGELOG.md) entry. Once it's merged, tag the merge commit (`vX.Y.Z`) and publish a GitHub release whose notes are that entry, so Dependabot's pull requests in the plugins show what changed.
 
 ## Not here
