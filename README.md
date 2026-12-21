@@ -83,7 +83,7 @@ The calling job must grant `pull-requests: write`, which Plugin Check uses for i
 | Translation template up to date | Regenerates `languages/<slug>.pot` with the current WP-CLI and compares it, with `pot-exclude` set |
 | Build and Plugin Check | `bin/build-dist.sh --zip`, keeps the zip with the run for 14 days, and runs Plugin Check on the built folder with the newest WordPress in `wp-versions` |
 
-Testing the lowest and the newest PHP catches nearly everything, because whatever a PHP version deprecates or removes stays that way in later ones. The versions in between get `php -l`, and PHPCompatibility's scan where a plugin's `phpcs.xml.dist` includes its `PHPCompatibilityWP` rule.
+Testing the lowest and the newest PHP catches nearly everything, because whatever a PHP version deprecates or removes stays that way in later ones. The versions in between get `php -l`. PHPCS's PHPCompatibility doesn't cover them yet: its stable release, 9.3.5, predates PHP 8, and version 10, which knows PHP 8's changes, is still in alpha.
 
 ### Inputs
 
