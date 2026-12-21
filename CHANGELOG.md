@@ -2,7 +2,7 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
-## [Unreleased]
+## [1.2.0] - 2026-12-20
 
 - **`bin/versions.php`, one version script** in place of Donations' and Events' `check-versions.sh` and Pets' `bump-version.php` (jwincek/shelterkit-profile#16):
   - `check [vX.Y.Z]` checks every place a plugin records its version against the plugin header, and that its stated requirements agree with each other, with `composer.json` and with the WordPress versions CI tests. Given a tag, it checks the tag too.
