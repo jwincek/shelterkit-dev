@@ -63,6 +63,8 @@ tests/test-build-dist.sh
 
 A person merges pull requests and decides when to release. Agents prepare both, and don't merge.
 
+Put every `@` word in backticks in commit messages, changelog entries (each becomes a release's notes), pull request descriptions, issues and comments. That includes docblock tags such as `@since` and `@param`. GitHub links a bare one to the account of that name, and in a pull request, issue or comment notifies that person.
+
 1. A pull request renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and nothing else.
 2. Once it's merged, tag the merge commit and publish the release, with the entry as its notes:
 
