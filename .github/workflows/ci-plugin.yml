@@ -1,0 +1,421 @@
+name: Plugin CI
+
+# The checks every ShelterKit plugin runs on each push and pull request.
+#
+# Called from each plugin's own ci.yml, which keeps what is specific to it
+# (Pets' config validator, Donations' WooCommerce suite, Events' suite against
+# The Events Calendar) in jobs of its own, and ends with one job that needs all
+# of them, so branch protection can require that single check:
+#
+#   jobs:
+#     shared:
+#       name: Shared CI
+#       permissions:
+#         contents: read
+#         pull-requests: write   # Plugin Check comments on the pull request
+#       uses: jwincek/shelterkit-dev/.github/workflows/ci-plugin.yml@v1.4.0
+#       with:
+#         slug: shelterkit-example
+#         wp-versions: '["6.9", "7.1", "7.2"]'
+#
+#     ci-passed:
+#       name: CI passed
+#       if: always()
+#       needs: [shared]
+#       runs-on: ubuntu-latest
+#       steps:
+#         - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+#           run: exit 1
+#
+# The PHP versions follow the plugin: PHPUnit runs on its Requires PHP with
+# every WordPress version in wp-versions, and on php-newest with the newest
+# WordPress; php -l runs on every PHP version from Requires PHP to php-newest.
+# Whatever a PHP version deprecates or removes stays that way in later ones,
+# so the lowest and the newest catch nearly everything.
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: The plugin's slug. It is also the main file's name (<slug>.php), the build folder (build/<slug>/), the text domain and the translation template's name (languages/<slug>.pot).
+        required: true
+        type: string
+      wp-versions:
+        description: The WordPress versions PHPUnit runs on, as a JSON array such as '["6.9", "7.1", "7.2"]', from readme.txt's Requires at least to its Tested up to. bin/versions.php check holds the ends to the readme. Plugin Check runs on the newest.
+        required: true
+        type: string
+      php-newest:
+        description: The newest PHP the newest WordPress supports. PHPUnit runs on it with the newest WordPress, and php -l on every version from Requires PHP to it.
+        required: false
+        type: string
+        default: '8.6'
+      unit-command:
+        description: A suite that needs no WordPress, run before the WordPress test library is installed, so a logic error fails fast. Empty means none.
+        required: false
+        type: string
+        default: ''
+      integration-command:
+        description: The suite that runs against WordPress, after bin/install-wp-tests.sh has installed the test library and created the database wordpress_test.
+        required: false
+        type: string
+        default: composer test:integration
+      shared-profile:
+        description: The plugin carries a copy of shelterkit-profile, which bin/sync-shelter-profile.sh --check compares with its release.
+        required: false
+        type: boolean
+        default: false
+      js-lint:
+        description: Lint JavaScript and CSS with npm ci, then npm run lint:js and npm run lint:css.
+        required: false
+        type: boolean
+        default: false
+      node-version:
+        description: Node for the JavaScript and CSS lint.
+        required: false
+        type: string
+        default: '20'
+      pot-exclude:
+        description: Check that languages/<slug>.pot is up to date by regenerating it with wp i18n make-pot --exclude=<this>. Empty means the plugin commits no template, and nothing is checked.
+        required: false
+        type: string
+        default: ''
+      plugin-check-ignore-warnings:
+        description: Fail Plugin Check only on errors. The caller should say why its warnings are acceptable.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything else waits on this, so a bad input or header fails once, here.
+  matrix:
+    name: PHP and WordPress versions
+    runs-on: ubuntu-latest
+    outputs:
+      php-floor: ${{ steps.versions.outputs.php-floor }}
+      wp-newest: ${{ steps.versions.outputs.wp-newest }}
+      tests: ${{ steps.versions.outputs.tests }}
+      syntax: ${{ steps.versions.outputs.syntax }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read Requires PHP and the WordPress versions
+        id: versions
+        env:
+          SLUG: ${{ inputs.slug }}
+          WP_VERSIONS: ${{ inputs.wp-versions }}
+          PHP_NEWEST: ${{ inputs.php-newest }}
+        run: |
+          set -euo pipefail
+          main="$SLUG.php"
+          if [[ ! -f "$main" ]]; then
+            echo "::error::There is no $main: slug must be the main plugin file's name." >&2
+            exit 1
+          fi
+
+          floor="$(grep -m1 -E '^[[:space:]/*#@]*Requires PHP:' "$main" | sed -E 's/^[[:space:]/*#@]*Requires PHP:[[:space:]]*//' | tr -d '[:space:]' || true)"
+          if [[ ! "$floor" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error file=$main::The plugin header's Requires PHP must look like 8.1, not '$floor'." >&2
+            exit 1
+          fi
+          floor="$(cut -d. -f1-2 <<< "$floor")"
+
+          if [[ ! "$PHP_NEWEST" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::php-newest must look like 8.6, not '$PHP_NEWEST'." >&2
+            exit 1
+          fi
+
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"))' <<< "$WP_VERSIONS" > /dev/null 2>&1; then
+            echo "::error::wp-versions must be a JSON array of WordPress versions, such as '[\"6.9\", \"7.2\"]', not '$WP_VERSIONS'." >&2
+            exit 1
+          fi
+          wp="$(jq -c 'unique | sort_by(split(".") | map(tonumber))' <<< "$WP_VERSIONS")"
+          wp_newest="$(jq -r 'last' <<< "$wp")"
+
+          # PHPUnit: the floor on every WordPress version, then php-newest on
+          # the newest, unless that is the same run.
+          tests="$(jq -c --arg floor "$floor" --arg newest "$PHP_NEWEST" --arg top "$wp_newest" \
+            '[.[] | {php: $floor, wp: .}] + (if $newest == $floor then [] else [{php: $newest, wp: $top}] end)' <<< "$wp")"
+
+          # php -l: every minor version from the floor to php-newest.
+          if ! syntax="$(jq -cn --arg floor "$floor" --arg newest "$PHP_NEWEST" '
+              ($floor | split(".") | map(tonumber)) as $f
+              | ($newest | split(".") | map(tonumber)) as $n
+              | if $f[0] != $n[0] or $f[1] > $n[1] then error("no")
+                else [range($f[1]; $n[1] + 1) | "\($f[0]).\(.)"] end' 2> /dev/null)"; then
+            echo "::error::php-newest $PHP_NEWEST must be the same major version as Requires PHP $floor, and no lower." >&2
+            exit 1
+          fi
+
+          {
+            echo "php-floor=$floor"
+            echo "wp-newest=$wp_newest"
+            echo "tests=$tests"
+            echo "syntax=$syntax"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "Requires PHP: $floor. Newest PHP: $PHP_NEWEST. WordPress: $(jq -r 'join(", ")' <<< "$wp")."
+            echo
+            echo "PHPUnit runs: $(jq -r 'map("PHP \(.php) with WP \(.wp)") | join("; ")' <<< "$tests")."
+            echo
+            echo "php -l runs on PHP $(jq -r 'join(", ")' <<< "$syntax")."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The bin/ scripts are copies from the shelterkit-dev release the plugin's
+  # workflows pin. Fail on any difference: a hand edit, a lost executable bit,
+  # or copies from a different release than the pins.
+  shared-scripts:
+    name: Shared scripts match shelterkit-dev
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bin/sync-shelterkit-dev.sh --check
+
+  # includes/shelterkit is a copy of a shelterkit-profile release. Re-make it
+  # from the release it claims to be and fail on any difference: a hand edit,
+  # a wrong text domain, or a register() version that differs from the copy.
+  shared-profile:
+    name: Shared profile matches its release
+    if: inputs.shared-profile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bin/sync-shelter-profile.sh --check
+
+  # Every place the plugin records its version must agree, and its stated
+  # requirements must agree with composer.json and with wp-versions above.
+  versions:
+    name: Version consistency
+    needs: matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ needs.matrix.outputs.php-floor }}
+          coverage: none
+      - run: bin/versions.php check
+
+  coding-standards:
+    name: PHP Coding Standards
+    needs: matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ needs.matrix.outputs.php-floor }}
+          tools: composer
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: composer lint
+
+  # Every tracked PHP file must parse on every PHP version the plugin
+  # supports: syntax a newer PHP accepts can be a parse error on the floor,
+  # which stops the plugin loading at all.
+  syntax:
+    name: PHP ${{ matrix.php }} syntax
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.matrix.outputs.syntax) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: php -l every tracked PHP file
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: |
+          set -euo pipefail
+          php --version | head -1
+          failed=0
+          checked=0
+          while IFS= read -r -d '' file; do
+            checked=$((checked + 1))
+            if ! out="$(php -l "$file" 2>&1)"; then
+              echo "$out" >&2
+              failed=$((failed + 1))
+            fi
+          done < <(git ls-files -z -- '*.php')
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::$failed of $checked PHP files don't parse on PHP $PHP_VERSION." >&2
+            exit 1
+          fi
+          echo "$checked PHP files parse on PHP $PHP_VERSION."
+
+  js-lint:
+    name: JS & CSS Lint
+    if: inputs.js-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      # npm ci, not npm install: CI installs exactly what package-lock.json pins.
+      - run: npm ci
+      - run: npm run lint:js
+      - run: npm run lint:css
+
+  tests:
+    name: PHPUnit (PHP ${{ matrix.php }}, WP ${{ matrix.wp }})
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.tests) }}
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer
+          extensions: mysqli
+          coverage: none
+
+      - run: composer install --no-interaction --prefer-dist
+
+      - name: Suite without WordPress
+        if: inputs.unit-command != ''
+        env:
+          COMMAND: ${{ inputs.unit-command }}
+        run: bash -euo pipefail -c "$COMMAND"
+
+      # Install the client only when it's missing: installing it anyway can
+      # upgrade the runner's mysql-server too, whose setup then fails.
+      - name: Ensure the MySQL client is available
+        run: command -v mysqladmin || { sudo apt-get update && sudo apt-get install -y mysql-client; }
+
+      # An explicit version, never "latest": the test library comes from the
+      # wordpress-develop repository, where "latest" is not a tag.
+      - name: Install the WordPress test library
+        env:
+          WP_VERSION: ${{ matrix.wp }}
+        run: bin/install-wp-tests.sh wordpress_test root root 127.0.0.1:3306 "$WP_VERSION"
+
+      - name: Suite against WordPress
+        env:
+          COMMAND: ${{ inputs.integration-command }}
+        run: bash -euo pipefail -c "$COMMAND"
+
+  # Regenerate the template and compare it with the committed one, ignoring
+  # the header lines that change on every run. Everything else, line
+  # references included, must match. make-pot also warns, on stderr and still
+  # exiting 0, about strings translators can't handle well, such as one string
+  # with two translator comments; a warning fails the job too.
+  #
+  # The checkout goes in a folder named after the slug, because make-pot
+  # builds the Report-Msgid-Bugs-To header from the folder's name. setup-php
+  # installs the current WP-CLI, whose layout differs from 2.x.
+  pot:
+    name: Translation template up to date
+    if: inputs.pot-exclude != ''
+    needs: matrix
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.slug }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ inputs.slug }}
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ needs.matrix.outputs.php-floor }}
+          tools: wp-cli
+          coverage: none
+
+      - name: Regenerate the template
+        env:
+          SLUG: ${{ inputs.slug }}
+          EXCLUDE: ${{ inputs.pot-exclude }}
+        run: |
+          set -euo pipefail
+          wp --version
+          if ! wp i18n make-pot . "$RUNNER_TEMP/expected.pot" --domain="$SLUG" --exclude="$EXCLUDE" 2> "$RUNNER_TEMP/make-pot.log"; then
+            cat "$RUNNER_TEMP/make-pot.log" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/make-pot.log"
+          if grep -q '^Warning:' "$RUNNER_TEMP/make-pot.log"; then
+            echo "::error file=languages/$SLUG.pot::make-pot warned (above). Give a string used with two meanings a context (_x), and each string one translator comment." >&2
+            exit 1
+          fi
+
+      - name: Compare with the committed template
+        env:
+          SLUG: ${{ inputs.slug }}
+          EXCLUDE: ${{ inputs.pot-exclude }}
+        run: |
+          set -euo pipefail
+          strip() { grep -vE '^"(POT-Creation-Date|X-Generator|Project-Id-Version):' "$1"; }
+          if [[ ! -f "languages/$SLUG.pot" ]]; then
+            echo "::error::There is no languages/$SLUG.pot to compare with." >&2
+            exit 1
+          fi
+          if ! diff <(strip "languages/$SLUG.pot") <(strip "$RUNNER_TEMP/expected.pot"); then
+            echo "::error file=languages/$SLUG.pot::The template is out of date. In a folder named $SLUG, with WP-CLI 3.x, run: wp i18n make-pot . languages/$SLUG.pot --domain=$SLUG --exclude=$EXCLUDE, then commit it." >&2
+            exit 1
+          fi
+          echo "languages/$SLUG.pot is up to date."
+
+  # Plugin Check runs on the built package, never the repository: the
+  # repository carries development files that never ship, and checking it
+  # would miss whatever the packaging produced. bin/build-dist.sh is also a
+  # packaging check, so this job fails on a file that shouldn't ship.
+  plugin-check:
+    name: Build and Plugin Check
+    needs: matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the package
+        id: build
+        run: |
+          set -euo pipefail
+          version="$(bin/build-dist.sh --zip | tail -1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the zip with the run
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.slug }}-${{ steps.build.outputs.version }}
+          path: build/${{ inputs.slug }}-${{ steps.build.outputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      # The slug matters: Plugin Check derives the expected text domain from
+      # the folder name otherwise.
+      - uses: WordPress/plugin-check-action@v1
+        with:
+          build-dir: ./build/${{ inputs.slug }}
+          slug: ${{ inputs.slug }}
+          wp-version: ${{ needs.matrix.outputs.wp-newest }}
+          ignore-warnings: ${{ inputs.plugin-check-ignore-warnings }}

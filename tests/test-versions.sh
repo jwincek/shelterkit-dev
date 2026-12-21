@@ -382,6 +382,40 @@ run check
 expect "CI's highest WordPress is below Tested up to" 1 "CI's highest WordPress is 7.2, but 'Tested up to' is 7.3"
 expect "Plugin Check runs below Tested up to" 1 "Plugin Check runs on WordPress 7.2, but 'Tested up to' is 7.3"
 
+# caller VERSIONS: the sample plugin's only workflow calls ci-plugin.yml, which
+# takes its WordPress versions as one JSON input and derives Plugin Check's.
+caller() {
+  rm -f "${P}/.github/workflows/"*
+  cat > "${P}/.github/workflows/ci.yml" <<EOF
+name: CI
+on: [push]
+jobs:
+  shared:
+    uses: jwincek/shelterkit-dev/.github/workflows/ci-plugin.yml@v1.4.0
+    with:
+      slug: sample
+      wp-versions: '$1'
+EOF
+}
+
+plugin; caller '["7.2", "6.9", "7.1"]'
+run check
+expect "ci-plugin.yml's wp-versions: the lowest is checked, in any order" 0 "CI tests WordPress 6.9, 'Requires at least'"
+expect "ci-plugin.yml's wp-versions: the highest is checked" 0 "CI tests WordPress 7.2, 'Tested up to'"
+if printf '%s' "$out" | grep -qF "Plugin Check runs"; then
+  no "ci-plugin.yml's wp-versions isn't read as Plugin Check's wp-version"; show "$out"
+else
+  ok "ci-plugin.yml's wp-versions isn't read as Plugin Check's wp-version"
+fi
+
+plugin; caller '["7.0", "7.2"]'
+run check
+expect "ci-plugin.yml's wp-versions above Requires at least" 1 "CI's lowest WordPress is 7.0, but 'Requires at least' is 6.9"
+
+plugin; caller '["6.9", "7.1"]'
+run check
+expect "ci-plugin.yml's wp-versions below Tested up to" 1 "CI's highest WordPress is 7.1, but 'Tested up to' is 7.2"
+
 echo
 echo "# settings and arguments"
 

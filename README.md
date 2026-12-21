@@ -9,6 +9,7 @@ Nothing here ships to a site.
 | File | What it is |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | How coding agents should work on this repository. `CLAUDE.md` loads it for Claude Code. |
+| [`.github/workflows/ci-plugin.yml`](.github/workflows/ci-plugin.yml) | The checks every plugin runs on each push and pull request: coding standards, PHP syntax, PHPUnit, versions, copies, translations, the build and Plugin Check. See [Checking a plugin](#checking-a-plugin). |
 | [`.github/workflows/release-plugin.yml`](.github/workflows/release-plugin.yml) | The release steps every plugin shares: tag checks, build, zip, GitHub release, WordPress.org deploy. |
 | [`bin/sync-shelterkit-dev.sh`](bin/sync-shelterkit-dev.sh) | Copies the shared scripts into a plugin, and checks the copies. See [Shared scripts](#shared-scripts). |
 | [`bin/install-wp-tests.sh`](bin/install-wp-tests.sh) | Installs WordPress, its PHPUnit test library and a test database. |
@@ -16,7 +17,88 @@ Nothing here ships to a site.
 | [`bin/build-dist.sh`](bin/build-dist.sh) | Builds what the plugin ships, `build/<slug>/` and optionally its zip, and fails if anything that shouldn't ship got in or anything needed is missing. See [Building the package](#building-the-package). |
 | [`bin/versions.php`](bin/versions.php) | Checks, or sets, every place a plugin records its version, and checks that its stated requirements agree with each other and with CI. See [Version numbers](#version-numbers). |
 
-Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): a shared CI workflow.
+## Checking a plugin
+
+A plugin's `ci.yml` calls `ci-plugin.yml` for the checks every plugin runs, keeps what is its own in jobs beside it, and ends with one job that needs them all:
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared:
+    name: Shared CI
+    permissions:
+      contents: read
+      pull-requests: write   # Plugin Check comments on the pull request
+    uses: jwincek/shelterkit-dev/.github/workflows/ci-plugin.yml@v1.4.0
+    with:
+      slug: shelterkit-example
+      wp-versions: '["6.9", "7.1", "7.2"]'
+      unit-command: composer test:unit
+      shared-profile: true
+      js-lint: true
+      pot-exclude: tests,vendor,node_modules,build
+
+  # The plugin's own checks go here, as ordinary jobs.
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [shared]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+```
+
+**Branch protection should require only "CI passed".** The checks a called workflow runs are named after the calling job, such as "Shared CI / PHPUnit (PHP 8.1, WP 6.9)", and the matrix follows the plugin's `Requires PHP` and `wp-versions`, so their names change whenever those do. A required check that never reports blocks every pull request. "CI passed" keeps its name, and fails when any job it needs failed or was cancelled. Each of the plugin's own jobs goes in its `needs:` too.
+
+The calling job must grant `pull-requests: write`, which Plugin Check uses for its comment: a called workflow can't have more than its caller gives it.
+
+### What it runs
+
+| Check | What it does |
+|---|---|
+| PHP and WordPress versions | Reads `Requires PHP` from `<slug>.php` and works out the matrices below. A bad header or input fails here, once. |
+| Shared scripts match shelterkit-dev | `bin/sync-shelterkit-dev.sh --check` |
+| Shared profile matches its release | `bin/sync-shelter-profile.sh --check`, with `shared-profile: true` |
+| Version consistency | `bin/versions.php check`, which also holds `wp-versions`' lowest and highest to `Requires at least` and `Tested up to` |
+| PHP Coding Standards | `composer lint` |
+| PHP X.Y syntax | `php -l` on every tracked PHP file, once for each PHP version from `Requires PHP` to `php-newest` |
+| JS & CSS Lint | `npm ci`, `npm run lint:js` and `npm run lint:css`, with `js-lint: true` |
+| PHPUnit (PHP X.Y, WP A.B) | `unit-command`, then `bin/install-wp-tests.sh`, then `integration-command`: on `Requires PHP` with every version in `wp-versions`, and on `php-newest` with the newest |
+| Translation template up to date | Regenerates `languages/<slug>.pot` with the current WP-CLI and compares it, with `pot-exclude` set |
+| Build and Plugin Check | `bin/build-dist.sh --zip`, keeps the zip with the run for 14 days, and runs Plugin Check on the built folder with the newest WordPress in `wp-versions` |
+
+Testing the lowest and the newest PHP catches nearly everything, because whatever a PHP version deprecates or removes stays that way in later ones. The versions in between get `php -l`, and PHPCompatibility's scan where a plugin's `phpcs.xml.dist` includes its `PHPCompatibilityWP` rule.
+
+### Inputs
+
+| Input | Default | |
+|---|---|---|
+| `slug` | (required) | Main file `<slug>.php`, build folder, text domain, `languages/<slug>.pot` |
+| `wp-versions` | (required) | JSON array, from `Requires at least` to `Tested up to` |
+| `php-newest` | `8.6` | The newest PHP the newest WordPress supports |
+| `unit-command` | none | A suite without WordPress, run first |
+| `integration-command` | `composer test:integration` | Runs against the test library and the database `wordpress_test` |
+| `shared-profile` | `false` | The plugin carries a shelterkit-profile copy |
+| `js-lint` | `false` | Lint JavaScript and CSS |
+| `node-version` | `20` | For the lint |
+| `pot-exclude` | none | `make-pot`'s `--exclude`; empty means no template is checked |
+| `plugin-check-ignore-warnings` | `false` | Fail Plugin Check only on errors |
 
 ## Releasing a plugin
 
@@ -73,7 +155,7 @@ To run the plugin's own tests first, add a job that checks out `${{ inputs.tag }
 1. **The tag must be on `main`.** A tag cut from a release branch points at a commit `main` never takes once the branch is squash-merged.
 2. **The tag, the plugin header's `Version:` and `readme.txt`'s `Stable tag:` must agree.** WordPress.org serves whatever `Stable tag` names, so a mismatch ships the wrong version, or nothing.
 3. **`pre-build-command`,** if given: the plugin's own checks.
-4. **`build-command`** (default `bin/build-dist.sh`) builds `build/<slug>/`. The workflow checks the built version, makes `build/<slug>-<version>.zip` and keeps it with the run for 14 days.
+4. **`build-command`** (default `bin/build-dist.sh`) builds `build/<slug>/`. The workflow checks the built version, runs `php -l` on every built PHP file with `php-version`, makes `build/<slug>-<version>.zip` and keeps it with the run for 14 days.
 5. **`notes-command`,** if given, prints the release notes. Otherwise the notes say "See CHANGELOG.md for details."
 6. **The GitHub release is created,** or on a re-run its zip and notes are replaced.
 7. **The deploy to WordPress.org comes last,** from `build/<slug>/`, so WordPress.org serves exactly the files in the zip. It's skipped, with a notice, until `SVN_USERNAME` and `SVN_PASSWORD` exist. The GitHub release comes first so that a failed deploy, for example before the plugin is approved, still leaves an installable zip.
@@ -87,7 +169,7 @@ With `dry-run: true`, it skips 6 and 7, and a pull request without a tag checks 
 | `slug` | (required) | Main file `<slug>.php`, build folder `build/<slug>/`, WordPress.org slug |
 | `tag` | the pushed tag | For a manual re-run of an existing tag |
 | `dry-run` | `false` | Build and check only |
-| `php-version` | `8.1` | The plugins' `Requires PHP` floor |
+| `php-version` | `8.1` | The plugins' `Requires PHP` floor; every built PHP file must parse on it |
 | `pre-build-command` | none | The plugin's own checks. `TAG` and `VERSION` are set |
 | `build-command` | `bin/build-dist.sh` | Must leave `build/<slug>/` |
 | `notes-command` | none | Prints Markdown. `TAG` and `VERSION` are set |
