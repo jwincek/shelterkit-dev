@@ -44,6 +44,11 @@ jobs:
       - name: Test bin/check-screenshots.sh
         run: tests/test-check-screenshots.sh
 
+      # Runs the matrix step of ci-plugin.yml, read from the workflow file with
+      # Ruby's YAML parser; the step itself uses jq. The runner has both.
+      - name: Test ci-plugin.yml's PHP and WordPress matrix
+        run: tests/test-ci-plugin.sh
+
   php:
     name: Test the scripts that use PHP (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest

@@ -30,7 +30,8 @@
  * plugin header and readme.txt, and Requires PHP with composer.json's PHP
  * constraint and platform. The WordPress versions the workflows test must
  * run from Requires at least to Tested up to, and Plugin Check (wp-version)
- * must run on Tested up to.
+ * must run on Tested up to. The workflows name them as wp: in a matrix, as
+ * wp-version: for Plugin Check, or as ci-plugin.yml's wp-versions: input.
  *
  * set writes every version above, and turns CHANGELOG.md's "## [Unreleased]"
  * into the new version and date. The readme.txt changelog section is left to
@@ -523,7 +524,7 @@ foreach ( array_merge( glob( $root . '/.github/workflows/*.yml' ) ?: array(), gl
 		if ( preg_match( '/^\s*#/', $line ) ) {
 			continue;
 		}
-		preg_match_all( '/\bwp(-version)?:\s*(\[[^\]]*\]|\'[^\']*\'|"[^"]*"|\d[\d.]*)/', $line, $lm, PREG_SET_ORDER );
+		preg_match_all( '/\bwp(-versions?)?:\s*(\[[^\]]*\]|\'[^\']*\'|"[^"]*"|\d[\d.]*)/', $line, $lm, PREG_SET_ORDER );
 		foreach ( $lm as $match ) {
 			preg_match_all( '/\d+\.\d+(?:\.\d+)?/', $match[2], $vm );
 			foreach ( $vm[0] as $v ) {

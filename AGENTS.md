@@ -6,7 +6,7 @@ How coding agents should work on ShelterKit Dev. The [README](README.md) says wh
 
 ShelterKit Pets, Donations and Events use this repository in two ways, and a change reaches a plugin only when that plugin moves to a new release:
 
-- **`.github/workflows/release-plugin.yml`** is called by each plugin's `release.yml`, pinned to an exact tag.
+- **`.github/workflows/ci-plugin.yml`** is called by each plugin's `ci.yml`, and **`.github/workflows/release-plugin.yml`** by its `release.yml`, each pinned to an exact tag. A renamed or removed job in `ci-plugin.yml` renames a check in every plugin, which is why the plugins' branch protection should require only their own "CI passed" job.
 - **Everything in `bin/`** is copied byte for byte into each plugin's own `bin/` by `bin/sync-shelterkit-dev.sh`, from the release the plugin's workflows pin. The plugin's CI fails if a copy differs, including its executable bit.
 
 So:
@@ -42,6 +42,7 @@ shellcheck bin/*.sh tests/*.sh        # CI fails on any finding, style notes inc
 php -l bin/versions.php
 tests/test-sync.sh
 tests/test-check-screenshots.sh
+tests/test-ci-plugin.sh               # needs jq and Ruby, as GitHub's runners and macOS have
 tests/test-versions.sh
 tests/test-build-dist.sh
 ```
