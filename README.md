@@ -12,9 +12,10 @@ Nothing here ships to a site.
 | [`bin/sync-shelterkit-dev.sh`](bin/sync-shelterkit-dev.sh) | Copies the shared scripts into a plugin, and checks the copies. See [Shared scripts](#shared-scripts). |
 | [`bin/install-wp-tests.sh`](bin/install-wp-tests.sh) | Installs WordPress, its PHPUnit test library and a test database. |
 | [`bin/check-screenshots.sh`](bin/check-screenshots.sh) | Checks that the WordPress.org screenshots and the readme's captions line up. |
+| [`bin/build-dist.sh`](bin/build-dist.sh) | Builds what the plugin ships, `build/<slug>/` and optionally its zip, and fails if anything that shouldn't ship got in or anything needed is missing. See [Building the package](#building-the-package). |
 | [`bin/versions.php`](bin/versions.php) | Checks, or sets, every place a plugin records its version, and checks that its stated requirements agree with each other and with CI. See [Version numbers](#version-numbers). |
 
-Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): one `build-dist.sh`, and a shared CI workflow.
+Still to come, as planned in [jwincek/shelterkit-profile#16](https://github.com/jwincek/shelterkit-profile/issues/16#issuecomment-7896096275): a shared CI workflow.
 
 ## Releasing a plugin
 
@@ -159,6 +160,42 @@ Settings go in the plugin's `composer.json`:
 
 It exits 0 when everything agrees, 1 when something doesn't, and 2 when the arguments or settings are wrong. It needs PHP 8.1 or later and nothing else.
 
+### Building the package
+
+`bin/build-dist.sh` copies the plugin into `build/<slug>/`, leaving out what `.distignore` lists, and with `--zip` packages `build/<slug>-<version>.zip`. Its last line is the version, so CI can read it with `tail -1`. It is the default `build-command` of `release-plugin.yml`.
+
+```sh
+bin/build-dist.sh         # build build/<slug>/, then check it
+bin/build-dist.sh --zip   # ... and the zip
+```
+
+`.distignore` is a list of what to leave out, so it can't catch what nobody thought to list. The build must also pass these checks, and fails with every problem listed:
+
+- **Every file is tracked by git.** No list holds for paths nobody has thought of yet. This catches untracked drafts sitting inside a shipped folder. Outside a git work tree it's skipped, with a warning.
+- **Every top-level entry is on the plugin's `build-allow` list.** A tracked file that nobody added to `.distignore`, such as a new `CONTRIBUTING.md`, fails here. Adding something new to the top level becomes a decision.
+- **Every PHP file refuses direct requests** with `defined( 'ABSPATH' )`, or `defined( 'WP_UNINSTALL_PLUGIN' )` in `uninstall.php`. Plugin Check flags only files with code at the top level, but WordPress.org's review asks for the guard in every file.
+- **Everything on the `build-require` list is there,** along with the main file and `readme.txt`, so a `.distignore` pattern that's too broad can't ship a plugin that fatals.
+- **Every `block.json` in `blocks/` is there,** since a block without one vanishes from the editor without an error.
+
+`.DS_Store` files and `build/` itself are always left out.
+
+Its settings sit beside the version script's in `composer.json`:
+
+```json
+"extra": {
+  "shelterkit-dev": {
+    "block-versions": "plugin",
+    "build-allow": ["uninstall.php", "LICENSE", "assets", "blocks", "includes", "languages"],
+    "build-require": ["uninstall.php", "LICENSE", "includes", "blocks"]
+  }
+}
+```
+
+- **`build-allow`:** the top-level files and folders the build may hold, besides the main file and `readme.txt`. Required.
+- **`build-require`:** paths the build must hold, besides the main file and `readme.txt`. They can be nested, such as `languages/<slug>.pot`. Optional.
+
+Both scripts reject a setting neither knows. It exits 0 for a good build, 1 when a check fails, and 2 when the arguments, settings or plugin header are wrong. It needs bash, git, rsync and PHP 8.1 or later (to read `composer.json`), and zip for `--zip`.
+
 ## Rules
 
 1. **Callers pin an exact tag** (`@v1.0.0`), never `@main` or a moving tag. A change here reaches a plugin only when the plugin moves its pin. Each plugin's Dependabot already watches its GitHub Actions and proposes the new tag.
@@ -169,7 +206,7 @@ It exits 0 when everything agrees, 1 when something doesn't, and 2 when the argu
    - Events' download of The Events Calendar;
    - each plugin's screenshot capture and test suites.
 4. **No secrets are stored here.** The WordPress.org credentials stay in each plugin's repository and are passed in by name, not with `secrets: inherit`.
-5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow, and shellcheck, PHP's syntax check and the tests in [`tests/`](tests/) on the shared scripts. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
+5. **Changes go through a pull request**, where CI runs actionlint and shellcheck on every workflow, and shellcheck, PHP's syntax check and the tests in [`tests/`](tests/) on the shared scripts, on PHP 8.1 and the latest PHP. Before tagging, try a change from a plugin pull request pinned to the branch's commit: its dry-run job runs the real thing.
 6. **Releasing a version here:** a pull request dates its [CHANGELOG.md](CHANGELOG.md) entry. Once it's merged, tag the merge commit (`vX.Y.Z`) and publish a GitHub release whose notes are that entry, so Dependabot's pull requests in the plugins show what changed.
 
 ## Not here

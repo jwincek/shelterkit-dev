@@ -44,13 +44,13 @@ jobs:
       - name: Test bin/check-screenshots.sh
         run: tests/test-check-screenshots.sh
 
-  versions:
-    name: Test the version script (PHP ${{ matrix.php }})
+  php:
+    name: Test the scripts that use PHP (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The plugins' minimum, and the newest PHP: plugins run bin/versions.php
+        # The plugins' minimum, and the newest PHP: plugins run these scripts
         # on whatever PHP their CI job has.
         php: ['8.1', 'latest']
     steps:
@@ -68,3 +68,11 @@ jobs:
 
       - name: Test bin/versions.php
         run: tests/test-versions.sh
+
+      # bin/build-dist.sh also needs git, rsync and zip, which GitHub's Ubuntu
+      # runners have.
+      - name: Test bin/build-dist.sh
+        run: |
+          rsync --version | head -1
+          zip -v | sed -n 2p
+          tests/test-build-dist.sh

@@ -148,7 +148,8 @@ is_array( $composer ) || usage_error( 'composer.json is not valid JSON.' );
 $settings = $composer['extra']['shelterkit-dev'] ?? array();
 is_array( $settings ) || usage_error( 'extra.shelterkit-dev in composer.json must be an object.' );
 foreach ( array_keys( $settings ) as $key ) {
-	in_array( $key, array( 'block-versions', 'version-constant' ), true )
+	// build-allow and build-require are bin/build-dist.sh's.
+	in_array( $key, array( 'block-versions', 'version-constant', 'build-allow', 'build-require' ), true )
 		|| usage_error( "unknown setting extra.shelterkit-dev.{$key} in composer.json." );
 }
 
