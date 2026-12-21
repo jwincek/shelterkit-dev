@@ -2,7 +2,7 @@
 
 Callers pin a tag, so each entry says what changes for a plugin that moves its pin to that version.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-20
 
 - **`ci-plugin.yml`, the checks every plugin runs** on each push and pull request (jwincek/shelterkit-profile#16). A plugin's `ci.yml` calls it, keeps its own checks in jobs beside it, and ends with a "CI passed" job that needs them all. It runs the shared-copy checks, `bin/versions.php check`, `composer lint`, `php -l`, PHPUnit, the JavaScript and CSS lint, the translation template check, the build and Plugin Check. The README's "Checking a plugin" shows a caller.
   - **The PHP versions follow the plugin's `Requires PHP`:** PHPUnit runs on it with every WordPress version in `wp-versions`, and on `php-newest` (default 8.6) with the newest. `php -l` runs on every PHP version from `Requires PHP` to `php-newest`.
