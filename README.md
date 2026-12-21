@@ -8,6 +8,7 @@ Nothing here ships to a site.
 
 | File | What it is |
 |---|---|
+| [`AGENTS.md`](AGENTS.md) | How coding agents should work on this repository. `CLAUDE.md` loads it for Claude Code. |
 | [`.github/workflows/release-plugin.yml`](.github/workflows/release-plugin.yml) | The release steps every plugin shares: tag checks, build, zip, GitHub release, WordPress.org deploy. |
 | [`bin/sync-shelterkit-dev.sh`](bin/sync-shelterkit-dev.sh) | Copies the shared scripts into a plugin, and checks the copies. See [Shared scripts](#shared-scripts). |
 | [`bin/install-wp-tests.sh`](bin/install-wp-tests.sh) | Installs WordPress, its PHPUnit test library and a test database. |
